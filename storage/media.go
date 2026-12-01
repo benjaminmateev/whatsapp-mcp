@@ -156,6 +156,13 @@ func (s *MediaStore) GetMediaMetadata(messageID string) (*MediaMetadata, error) 
 	return &meta, nil
 }
 
+// GetMessageType returns how the media was sent (image, document, ...), which can differ from its MIME type.
+func (s *MediaStore) GetMessageType(messageID string) (string, error) {
+	var t string
+	err := s.db.QueryRow("SELECT message_type FROM messages WHERE id = ?", messageID).Scan(&t)
+	return t, err
+}
+
 // UpdateDownloadStatus updates the download status and timestamp for a media file.
 func (s *MediaStore) UpdateDownloadStatus(messageID, status string, filePath *string, downloadErr error) error {
 	query := `

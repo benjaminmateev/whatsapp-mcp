@@ -358,6 +358,15 @@ func (c *Client) downloadMediaWithRetry(ctx context.Context, msg *waE2E.Message,
 	return "", fmt.Errorf("download failed after %d attempts: %s", maxRetries, strings.Join(allErrors, "; "))
 }
 
+// decryptionMime returns the MIME type used to pick the decryption key. WhatsApp derives the key
+// from how the file was sent, so an image sent as a document needs the document key.
+func decryptionMime(messageType, mime string) string {
+	if messageType == "document" {
+		return "application/octet-stream"
+	}
+	return mime
+}
+
 // DownloadMediaFromMetadata downloads media on demand using stored metadata fields.
 // It reconstructs a synthetic protobuf message from the DB metadata (media key, direct path,
 // file hashes) and passes it to whatsmeow's Download method.
@@ -370,12 +379,18 @@ func (c *Client) DownloadMediaFromMetadata(ctx context.Context, meta *storage.Me
 		return "", fmt.Errorf("missing media key or direct path — cannot download")
 	}
 
+	messageType, err := c.mediaStore.GetMessageType(meta.MessageID)
+	if err != nil {
+		return "", fmt.Errorf("failed to get message type: %w", err)
+	}
+	mime := decryptionMime(messageType, meta.MimeType)
+
 	// build a synthetic protobuf that satisfies whatsmeow's DownloadableMessage interface
 	fileLen := uint64(meta.FileSize)
 	var downloadable any
 
 	switch {
-	case strings.HasPrefix(meta.MimeType, "image/") && !strings.Contains(meta.MimeType, "webp"):
+	case strings.HasPrefix(mime, "image/") && !strings.Contains(mime, "webp"):
 		downloadable = &waE2E.ImageMessage{
 			DirectPath:    proto.String(meta.DirectPath),
 			MediaKey:      meta.MediaKey,
@@ -384,7 +399,7 @@ func (c *Client) DownloadMediaFromMetadata(ctx context.Context, meta *storage.Me
 			FileLength:    &fileLen,
 			Mimetype:      proto.String(meta.MimeType),
 		}
-	case strings.HasPrefix(meta.MimeType, "video/"):
+	case strings.HasPrefix(mime, "video/"):
 		downloadable = &waE2E.VideoMessage{
 			DirectPath:    proto.String(meta.DirectPath),
 			MediaKey:      meta.MediaKey,
@@ -393,7 +408,7 @@ func (c *Client) DownloadMediaFromMetadata(ctx context.Context, meta *storage.Me
 			FileLength:    &fileLen,
 			Mimetype:      proto.String(meta.MimeType),
 		}
-	case strings.HasPrefix(meta.MimeType, "audio/"):
+	case strings.HasPrefix(mime, "audio/"):
 		downloadable = &waE2E.AudioMessage{
 			DirectPath:    proto.String(meta.DirectPath),
 			MediaKey:      meta.MediaKey,
@@ -402,7 +417,7 @@ func (c *Client) DownloadMediaFromMetadata(ctx context.Context, meta *storage.Me
 			FileLength:    &fileLen,
 			Mimetype:      proto.String(meta.MimeType),
 		}
-	case meta.MimeType == "image/webp":
+	case mime == "image/webp":
 		downloadable = &waE2E.StickerMessage{
 			DirectPath:    proto.String(meta.DirectPath),
 			MediaKey:      meta.MediaKey,
